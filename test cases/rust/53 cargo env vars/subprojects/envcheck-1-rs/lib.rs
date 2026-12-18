@@ -4,6 +4,7 @@ const PKG_VERSION_MAJOR: &str = env!("CARGO_PKG_VERSION_MAJOR");
 const PKG_VERSION_MINOR: &str = env!("CARGO_PKG_VERSION_MINOR");
 const PKG_VERSION_PATCH: &str = env!("CARGO_PKG_VERSION_PATCH");
 const CRATE_NAME: &str = env!("CARGO_CRATE_NAME");
+const CUSTOM: &str = env!("ENVCHECK_CUSTOM");
 
 #[no_mangle]
 pub extern "C" fn check_envs() -> i32 {
@@ -13,5 +14,6 @@ pub extern "C" fn check_envs() -> i32 {
     if PKG_VERSION_MINOR != "2" { return 4; }
     if PKG_VERSION_PATCH != "3" { return 5; }
     if CRATE_NAME != "envcheck" { return 6; }
+    if CUSTOM != "custom value" { return 7; }
     0
 }

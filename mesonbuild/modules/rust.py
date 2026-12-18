@@ -8,7 +8,7 @@ import re
 import textwrap
 import typing as T
 
-from mesonbuild.interpreterbase.decorators import FeatureNew
+from mesonbuild.interpreterbase.decorators import FeatureDeprecated, FeatureNew
 
 from . import ExtensionModule, ModuleReturnValue, ModuleInfo, ModuleObject
 from .. import mesonlib, mlog
@@ -27,7 +27,7 @@ from ..interpreter.type_checking import (
 )
 from ..interpreterbase import (
     ContainerTypeInfo, InterpreterException, KwargInfo, TypedArgs,
-    PosArgInfo, OptArgInfo,
+    PosArgInfo, OptArgInfo, VarArgInfo, flatten, noArgsFlattening,
 )
 from ..interpreter.interpreterobjects import Doctest
 from ..mesonlib import (is_parent_path, File, MachineChoice, MesonException, PerMachine)
@@ -140,6 +140,14 @@ _RUST_ABI: KwargInfo[str | None] = KwargInfo(
     (str, NoneType),
     default=None,
     validator=in_set_validator({'rust', 'c', 'proc-macro'}),
+)
+
+# Environment variables to set while compiling the crate.
+_ENV_KW: KwargInfo[T.Dict[str, str]] = KwargInfo(
+    'env',
+    ContainerTypeInfo(dict, str),
+    default={},
+    since='1.14.0',
 )
 
 _STR_STRUCT_OARG = OptArgInfo((str, StructuredSources))
@@ -293,10 +301,32 @@ class RustCrate(ModuleObject):
         """Returns rustc arguments for this package."""
         return self.package.get_rustc_args(state.environment, state.subdir, self.for_machine)
 
-    @TypedArgs('rust_crate.env')
-    def env_method(self, state: ModuleState, args: T.List, kwargs: TYPE_kwargs) -> T.Dict[str, str]:
-        """Returns environment variables for this package."""
-        return self.package.get_env_dict(state.environment, state.subdir, state.current_build_dir)
+    @noArgsFlattening
+    @TypedArgs(
+        'rust_crate.env',
+        var_types=VarArgInfo(ContainerTypeInfo(list, str), listify=True, since='1.14.0'),
+    )
+    def env_method(self, state: ModuleState, args: T.Tuple[T.List[T.List[str]]],
+                   kwargs: TYPE_kwargs) -> T.Dict[str, str]:
+        """Returns environment variables for this package.
+
+        Returns only the variables named by the arguments. Without arguments,
+        which is deprecated, returns all variables. Arguments are not flattened
+        by the interpreter, so that env([]) returns an empty dictionary.
+        """
+        env = self.package.get_env_dict(state.environment, state.subdir, state.current_build_dir)
+        if not args[0]:
+            FeatureDeprecated.single_use('rust_crate.env without arguments', '1.14.0',
+                                         state.subproject,
+                                         'Pass the names of the variables that are needed.',
+                                         location=state.current_node)
+            return env
+
+        names = T.cast('T.List[str]', flatten(args[0]))
+        for name in names:
+            if name not in env:
+                raise InvalidArguments(f'Environment variable "{name}" is not set for this package')
+        return {name: env[name] for name in names}
 
     @TypedArgs('rust_crate.rust_dependency_map')
     def rust_dependency_map_method(self, state: ModuleState, args: T.List, kwargs: TYPE_kwargs) -> T.Dict[str, str]:
@@ -436,8 +466,6 @@ class RustPackage(RustCrate):
                                       state.subdir)
 
         lib_args: T.Tuple[str, SourcesVarargsType] = (tgt_name, [sources])
-        kwargs['env'] = self.package.get_env_dict(state.environment, state.subdir, kwargs['build_subdir'])
-
         if shared_mod:
             return state._interpreter.build_target(state.current_node, lib_args,
                                                    T.cast('_kwargs.SharedModule', kwargs),
@@ -499,6 +527,7 @@ class RustPackage(RustCrate):
             LINK_WITH_KW,
             LINK_WHOLE_KW,
             _BASE_LANG_KW.evolve(name='rust_args'),
+            _ENV_KW,
         ],
     )
     def library_method(self, state: ModuleState, args: T.Tuple[
@@ -529,6 +558,7 @@ class RustPackage(RustCrate):
             LINK_WITH_KW,
             LINK_WHOLE_KW,
             _BASE_LANG_KW.evolve(name='rust_args'),
+            _ENV_KW,
         ],
     )
     def proc_macro_method(self, state: 'ModuleState', args: T.Tuple[
@@ -549,6 +579,7 @@ class RustPackage(RustCrate):
             LINK_WITH_KW,
             LINK_WHOLE_KW,
             _BASE_LANG_KW.evolve(name='rust_args'),
+            _ENV_KW,
         ],
     )
     def shared_module_method(self, state: 'ModuleState', args: T.Tuple[
@@ -573,6 +604,7 @@ class RustPackage(RustCrate):
             LINK_WITH_KW,
             LINK_WHOLE_KW,
             _BASE_LANG_KW.evolve(name='rust_args'),
+            _ENV_KW,
         ],
     )
     def executable_method(self, state: 'ModuleState', args: T.Tuple[
@@ -602,7 +634,6 @@ class RustPackage(RustCrate):
 
         exe_args: T.Tuple[str, SourcesVarargsType] = (tgt_name, [sources])
         self.merge_kw_args(state, kwargs)
-        kwargs['env'] = self.package.get_env_dict(state.environment, state.subdir, kwargs['build_subdir'])
         return state._interpreter.build_target(state.current_node, exe_args, kwargs, Executable)
 
 
